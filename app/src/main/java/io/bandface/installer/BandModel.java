@@ -6,6 +6,8 @@ import java.util.regex.Pattern;
 /** Xiaomi bands whose names and connection types are documented by Gadgetbridge. */
 enum BandModel {
     BAND_8(8, "", 192, 490, Transport.BLE),
+    BAND_8_ACTIVE(8, "Active", 172, 320, Transport.BLE),
+    BAND_8_PRO(8, "Pro", 336, 480, Transport.CLASSIC),
     BAND_9(9, "", 192, 490, Transport.CLASSIC),
     BAND_9_ACTIVE(9, "Active", 172, 320, Transport.BLE),
     BAND_9_PRO(9, "Pro", 336, 480, Transport.CLASSIC),
@@ -14,7 +16,7 @@ enum BandModel {
     BAND_11(11, "", 212, 520, Transport.CLASSIC),
     BAND_11_ACTIVE(11, "Active", 172, 320, Transport.BLE);
 
-    enum Transport { BLE, CLASSIC }
+    enum Transport { BLE, BLE_V2, CLASSIC }
 
     private static final Pattern DEVICE_NAME = Pattern.compile(
             "^(?:Xiaomi (?:Smart )?Band |小米手环\\s*)(8|9|10|11)"
@@ -71,5 +73,13 @@ enum BandModel {
 
     Transport transport() {
         return transport;
+    }
+
+    boolean offersBleV2() {
+        return this == BAND_9;
+    }
+
+    Transport transport(boolean useBleV2) {
+        return useBleV2 && offersBleV2() ? Transport.BLE_V2 : transport;
     }
 }

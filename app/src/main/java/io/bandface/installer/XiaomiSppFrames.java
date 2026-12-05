@@ -72,26 +72,33 @@ final class XiaomiSppFrames {
 
         Frame take(boolean v2) throws IOException {
             int header = v2 ? V2_HEADER : V1_HEADER;
-            while (end - start >= header && !hasPreamble(v2)) start++;
-            if (end - start < header) return null;
+            while (end - start >= header) {
+                if (!hasPreamble(v2)) {
+                    start++;
+                    continue;
+                }
 
-            int length = v2 ? shortAt(4) : shortAt(5);
-            if (!v2 && length < V1_DATA_OVERHEAD) throw invalidFrame();
-            int frameEnd = start + header + length + (v2 ? 0 : 1);
-            if (frameEnd > end) return null;
+                int length = v2 ? shortAt(4) : shortAt(5);
+                if (!v2 && length < V1_DATA_OVERHEAD) throw invalidFrame();
+                int frameEnd = start + header + length + (v2 ? 0 : 1);
+                if (frameEnd > end) return null;
 
-            Frame frame;
-            if (v2) {
-                int payloadStart = start + V2_HEADER;
-                if (checksum(bytes, payloadStart, frameEnd) != shortAt(6)) throw invalidFrame();
-                frame = new Frame(at(2) & 0xf, at(3), 0, Arrays.copyOfRange(bytes, payloadStart, frameEnd));
-            } else {
-                if ((bytes[frameEnd - 1] & 0xff) != V1_END) throw invalidFrame();
-                frame = new Frame(at(3) & 0xf, at(8), at(9), Arrays.copyOfRange(bytes, start + 10, frameEnd - 1));
+                Frame frame = null;
+                if (v2) {
+                    int payloadStart = start + V2_HEADER;
+                    if (checksum(bytes, payloadStart, frameEnd) == shortAt(6)) {
+                        frame = new Frame(at(2) & 0xf, at(3), 0, Arrays.copyOfRange(bytes, payloadStart, frameEnd));
+                    }
+                } else if ((bytes[frameEnd - 1] & 0xff) == V1_END) {
+                    frame = new Frame(at(3) & 0xf, at(8), at(9),
+                            Arrays.copyOfRange(bytes, start + 10, frameEnd - 1));
+                }
+                // Drop a complete frame that fails its integrity check and keep any following bytes.
+                start = frameEnd;
+                if (start == end) start = end = 0;
+                if (frame != null) return frame;
             }
-            start = frameEnd;
-            if (start == end) start = end = 0;
-            return frame;
+            return null;
         }
 
         private boolean hasPreamble(boolean v2) {

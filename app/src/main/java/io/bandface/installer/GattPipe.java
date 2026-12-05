@@ -88,7 +88,7 @@ final class GattPipe implements AutoCloseable {
         }
     };
 
-    boolean open(Context context, BluetoothDevice device) throws Exception {
+    boolean open(Context context, BluetoothDevice device, boolean requireV2) throws Exception {
         Pending request = begin(Operation.CONNECT, null);
         gatt = device.connectGatt(context, false, callback, BluetoothDevice.TRANSPORT_LE);
         if (gatt == null) throw new IOException("无法建立蓝牙连接。");
@@ -99,10 +99,14 @@ final class GattPipe implements AutoCloseable {
         checkStatus(await(request, 12, "发现蓝牙服务"), "发现蓝牙服务");
         service = gatt.getService(SERVICE);
         boolean v1 = hasCharacteristic(COMMAND_IN) && hasCharacteristic(COMMAND_OUT) && hasCharacteristic(UPLOAD);
-        boolean v2 = !v1 && hasCharacteristic(V2_READ) && hasCharacteristic(V2_WRITE);
-        if (!v1 && !v2) {
+        boolean hasV2 = hasCharacteristic(V2_READ) && hasCharacteristic(V2_WRITE);
+        if (requireV2 && !hasV2) {
+            throw new IOException("手环未提供 BLE v2 通道。请在连接设置中选择经典蓝牙。");
+        }
+        if (!v1 && !hasV2) {
             throw new IOException("手环未提供兼容的小米 BLE 表盘传输通道。");
         }
+        boolean v2 = hasV2 && (requireV2 || !v1);
 
         request = begin(Operation.MTU, null);
         if (!gatt.requestMtu(512)) throw new IOException("无法请求蓝牙传输大小。");

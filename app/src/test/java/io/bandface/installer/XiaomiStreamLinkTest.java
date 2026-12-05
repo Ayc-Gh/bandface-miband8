@@ -3,7 +3,6 @@ package io.bandface.installer;
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
-import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 import org.bouncycastle.crypto.engines.AESEngine;
@@ -12,7 +11,6 @@ import org.bouncycastle.crypto.params.AEADParameters;
 import org.bouncycastle.crypto.params.KeyParameter;
 import org.junit.Test;
 
-import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
@@ -44,8 +42,28 @@ public class XiaomiStreamLinkTest {
         assertEquals(255, decoder.take(true).sequence());
         assertNull(decoder.take(true));
         first[first.length - 1] ^= 1;
-        decoder.append(first);
-        assertThrows(IOException.class, () -> decoder.take(true));
+        decoder.append(join(first, Arrays.copyOf(second, 3)));
+        assertNull(decoder.take(true));
+        decoder.append(Arrays.copyOfRange(second, 3, second.length));
+        assertEquals(255, decoder.take(true).sequence());
+        assertNull(decoder.take(true));
+    }
+
+    @Test
+    public void serialDecoderSkipsBadV1TrailerAndPreservesTheNextFrame() throws Exception {
+        byte[] damaged = XiaomiSppFrames.v1(1, 0x80, 2, 4, 2, new byte[]{42});
+        damaged[damaged.length - 1] = 0;
+        byte[] intact = XiaomiSppFrames.v1(1, 0x80, 2, 5, 2, new byte[]{43});
+        var decoder = new XiaomiSppFrames.Decoder();
+
+        decoder.append(join(damaged, intact));
+
+        var frame = decoder.take(false);
+        assertEquals(1, frame.type());
+        assertEquals(5, frame.sequence());
+        assertEquals(2, frame.contentType());
+        assertArrayEquals(new byte[]{43}, frame.payload());
+        assertNull(decoder.take(false));
     }
 
     @Test

@@ -53,8 +53,12 @@ final class XiaomiStreamLink implements XiaomiWatchfaces.Link, AutoCloseable {
     }
 
     void authenticate(byte[] pairingKey) throws Exception {
+        authenticate(pairingKey, null);
+    }
+
+    void authenticate(byte[] pairingKey, String deviceId) throws Exception {
         openSession();
-        auth.authenticate(this, pairingKey);
+        auth.authenticate(this, pairingKey, deviceId);
         authenticated = true;
     }
 

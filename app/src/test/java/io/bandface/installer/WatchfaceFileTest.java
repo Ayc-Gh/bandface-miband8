@@ -42,7 +42,10 @@ public class WatchfaceFileTest {
         assertTrue(newer.matches(BandModel.BAND_11));
         assertFalse(newer.matches(BandModel.BAND_9));
         assertTrue(pro.matches(BandModel.BAND_9_PRO));
+        assertTrue(pro.matches(BandModel.BAND_8_PRO));
+        assertFalse(previous.matches(BandModel.BAND_8_PRO));
         assertFalse(pro.matches(BandModel.BAND_9_ACTIVE));
+        assertTrue(active.matches(BandModel.BAND_8_ACTIVE));
         assertTrue(active.matches(BandModel.BAND_11_ACTIVE));
     }
 

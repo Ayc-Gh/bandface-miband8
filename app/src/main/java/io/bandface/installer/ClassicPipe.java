@@ -31,6 +31,9 @@ final class ClassicPipe implements XiaomiStreamLink.Stream, AutoCloseable {
     private volatile boolean closed;
 
     void open(BluetoothDevice band) throws Exception {
+        if (band.getBondState() != BluetoothDevice.BOND_BONDED) {
+            throw new IOException("经典蓝牙需要系统配对。请先在小米运动健康中完成配对，再搜索手环。");
+        }
         socket = band.createRfcommSocketToServiceRecord(SERIAL_PORT);
         if (socket == null) throw new IOException("无法打开手环的经典蓝牙串口。");
         runIo(() -> {

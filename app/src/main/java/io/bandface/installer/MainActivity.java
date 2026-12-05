@@ -38,6 +38,7 @@ import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -67,6 +68,7 @@ public final class MainActivity extends Activity {
     private static final int ENABLE_BLUETOOTH = 3;
     private static final int PICK_PAIRING_LOG = 4;
     private record Band(BluetoothDevice device, BandModel model) {}
+    private record ConnectionSettings(BandModel.Transport transport, String deviceId) {}
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
@@ -76,6 +78,7 @@ public final class MainActivity extends Activity {
     private LinearLayout fileDetails;
     private Button scanButton;
     private Button manageButton;
+    private Button connectionButton;
     private Button chooseButton;
     private Button importLogButton;
     private Button installButton;
@@ -89,6 +92,8 @@ public final class MainActivity extends Activity {
     private BluetoothLeScanner scanner;
     private ScanCallback scanCallback;
     private Band selectedBand;
+    private String pairingDeviceId = "";
+    private boolean useBleV2;
     private WatchfaceFile selectedFace;
     private WatchfaceManagerDialog watchfaceManager;
     private Thread transferThread;
@@ -155,6 +160,8 @@ public final class MainActivity extends Activity {
         add(device, scanButton, 8);
         manageButton = button("管理表盘", false, view -> manageWatchfaces());
         add(device, manageButton, 6);
+        connectionButton = button("连接设置", false, view -> configureConnection());
+        add(device, connectionButton, 6);
 
         keyInput = new EditText(this);
         keyInput.setTextSize(14);
@@ -294,6 +301,10 @@ public final class MainActivity extends Activity {
                     || (!autofilledKey && changedDevice && keyInput.length() > 0)) {
                 keyInput.getText().clear();
                 showLogState("已切换手环，请导入对应日志或手动输入密钥。", MUTED);
+            }
+            if (changedDevice || (selectedBand != null && selectedBand.model() != model)) {
+                pairingDeviceId = "";
+                useBleV2 = false;
             }
             selectedBand = new Band(band, model);
             endScan(false);
@@ -496,16 +507,76 @@ public final class MainActivity extends Activity {
     private void manageWatchfaces() {
         if (transferring || importing || importingLog || selectedBand == null || !verifyBandAccess()) return;
         Band band = selectedBand;
+        ConnectionSettings settings = connectionSettings(band);
         endScan(false);
         discovered.removeAllViews();
         watchfaceManager = new WatchfaceManagerDialog(this, worker, readKey(),
-                (key, feedback) -> bandConnections(band, key, feedback));
+                (key, feedback) -> bandConnections(band, settings, key, feedback));
         watchfaceManager.show();
+    }
+
+    private ConnectionSettings connectionSettings(Band band) {
+        return new ConnectionSettings(band.model().transport(useBleV2), pairingDeviceId);
+    }
+
+    private void configureConnection() {
+        if (selectedBand == null) return;
+        BandModel model = selectedBand.model();
+        LinearLayout body = column();
+        body.setPadding(dp(24), dp(8), dp(24), dp(4));
+        CheckBox ble = new CheckBox(this);
+        if (model.offersBleV2()) {
+            ble.setText("使用 BLE v2（实验）");
+            ble.setChecked(useBleV2);
+            add(body, ble, 0);
+            add(body, text("适用于提供 BLE v2 通道的手环 9 固件。", 13, MUTED, false), 2);
+        }
+        EditText identity = new EditText(this);
+        identity.setHint("配对设备 ID");
+        identity.setSingleLine(true);
+        identity.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD
+                | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        identity.setImeOptions(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        identity.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        identity.setSaveEnabled(false);
+        identity.setFilters(new InputFilter[]{new InputFilter.LengthFilter(256)});
+        identity.setText(pairingDeviceId);
+        add(body, identity, 8);
+        add(body, text("按配对记录中的 deviceId 原样填写。默认连接方式可留空。", 13, MUTED, false), 2);
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("连接设置 · " + model.label())
+                .setView(body)
+                .setNegativeButton("取消", null)
+                .setPositiveButton("确定", null)
+                .show();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
+            String deviceId = identity.getText().toString().trim();
+            if (ble.isChecked() && deviceId.isEmpty()) {
+                identity.setError("请输入 BLE v2 所需的配对设备 ID。");
+                identity.requestFocus();
+                return;
+            }
+            pairingDeviceId = deviceId;
+            useBleV2 = model.offersBleV2() && ble.isChecked();
+            dialog.dismiss();
+        });
     }
 
     private boolean verifyBandAccess() {
         if (!hasBluetoothPermissions()) {
             requestPermissions(permissions(), BLUETOOTH_PERMISSIONS);
+            return false;
+        }
+        if (connectionSettings(selectedBand).transport() == BandModel.Transport.CLASSIC
+                && selectedBand.device().getBondState() != BluetoothDevice.BOND_BONDED) {
+            AlertDialog.Builder pairing = new AlertDialog.Builder(this)
+                    .setTitle("需要经典蓝牙配对")
+                    .setMessage("请在小米运动健康中完成配对，确认系统蓝牙显示手环已配对，再返回搜索。")
+                    .setNegativeButton("关闭", null);
+            if (selectedBand.model().offersBleV2()) {
+                pairing.setPositiveButton("连接设置", (dialog, which) -> configureConnection());
+            }
+            pairing.show();
             return false;
         }
         if (!keyText().matches("[a-fA-F0-9]{32}")) {
@@ -544,6 +615,7 @@ public final class MainActivity extends Activity {
         }
         byte[] key = readKey();
         Band band = selectedBand;
+        ConnectionSettings settings = connectionSettings(band);
         WatchfaceFile face = selectedFace;
         endScan(false);
         discovered.removeAllViews();
@@ -565,7 +637,7 @@ public final class MainActivity extends Activity {
             boolean confirmationRequired = false;
             try {
                 if (cancelRequested) throw new InterruptedException();
-                XiaomiWatchfaces.Connections connections = bandConnections(band, key, this::postProgress);
+                XiaomiWatchfaces.Connections connections = bandConnections(band, settings, key, this::postProgress);
                 if (reinstall) {
                     XiaomiWatchfaces.reinstall(connections, face, this::postProgress);
                 } else {
@@ -602,26 +674,27 @@ public final class MainActivity extends Activity {
         });
     }
 
-    private XiaomiWatchfaces.Connections bandConnections(Band band, byte[] key,
+    private XiaomiWatchfaces.Connections bandConnections(Band band, ConnectionSettings settings, byte[] key,
                                                           XiaomiWatchfaces.Progress feedback) {
         return new XiaomiWatchfaces.Connections() {
             @Override
             public <T> T withLink(XiaomiWatchfaces.Operation<T> operation) throws Exception {
                 if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
-                if (band.model().transport() == BandModel.Transport.CLASSIC) {
+                if (settings.transport() == BandModel.Transport.CLASSIC) {
                     feedback.update("正在连接经典蓝牙串口", 0);
                     try (ClassicPipe pipe = new ClassicPipe()) {
                         pipe.open(band.device());
-                        return runStreamOperation(pipe, true, key, feedback, operation);
+                        return runStreamOperation(pipe, true, key, settings.deviceId(), feedback, operation);
                     }
                 }
                 try (GattPipe pipe = new GattPipe()) {
-                    if (pipe.open(getApplicationContext(), band.device())) {
-                        return runStreamOperation(pipe.v2Stream(), false, key, feedback, operation);
+                    boolean requireV2 = settings.transport() == BandModel.Transport.BLE_V2;
+                    if (pipe.open(getApplicationContext(), band.device(), requireV2)) {
+                        return runStreamOperation(pipe.v2Stream(), false, key, settings.deviceId(), feedback, operation);
                     }
                     try (XiaomiBleV1 link = new XiaomiBleV1(pipe)) {
                         feedback.update("正在验证手环身份", 0);
-                        link.authenticate(key);
+                        link.authenticate(key, settings.deviceId());
                         return runConnected(operation, link);
                     }
                 }
@@ -629,12 +702,12 @@ public final class MainActivity extends Activity {
         };
     }
 
-    private static <T> T runStreamOperation(XiaomiStreamLink.Stream stream, boolean classic, byte[] key,
+    private static <T> T runStreamOperation(XiaomiStreamLink.Stream stream, boolean classic, byte[] key, String deviceId,
                                             XiaomiWatchfaces.Progress feedback, XiaomiWatchfaces.Operation<T> operation)
             throws Exception {
         try (XiaomiStreamLink link = new XiaomiStreamLink(stream, classic)) {
             feedback.update("正在验证手环身份", 0);
-            link.authenticate(key);
+            link.authenticate(key, deviceId);
             return runConnected(operation, link);
         }
     }
@@ -712,6 +785,8 @@ public final class MainActivity extends Activity {
         boolean pickingEnabled = !transferring && !importing && !importingLog;
         scanButton.setEnabled(!transferring && !importingLog);
         manageButton.setEnabled(pickingEnabled && selectedBand != null);
+        connectionButton.setVisibility(selectedBand == null ? View.GONE : View.VISIBLE);
+        connectionButton.setEnabled(pickingEnabled && selectedBand != null);
         manageButton.setAlpha(manageButton.isEnabled() ? 1f : 0.55f);
         chooseButton.setEnabled(pickingEnabled);
         importLogButton.setEnabled(pickingEnabled);

@@ -36,8 +36,8 @@ final class XiaomiAuth implements AutoCloseable {
         new SecureRandom().nextBytes(phoneNonce);
     }
 
-    void authenticate(XiaomiWatchfaces.Link link, byte[] pairingKey) throws Exception {
-        link.sendCommand(hello());
+    void authenticate(XiaomiWatchfaces.Link link, byte[] pairingKey, String deviceId) throws Exception {
+        link.sendCommand(hello(deviceId));
         var challenge = link.receive(1, 26).fields().message(3).message(31);
         String language = Locale.getDefault().getLanguage().toUpperCase(Locale.ROOT);
         language = language.length() >= 2 ? language.substring(0, 2) : "EN";
@@ -48,8 +48,11 @@ final class XiaomiAuth implements AutoCloseable {
         }
     }
 
-    byte[] hello() {
-        return accountCommand(26, 30, new XiaomiWire.Writer().bytes(1, phoneNonce).finish());
+    byte[] hello(String deviceId) {
+        var appVerify = new XiaomiWire.Writer().bytes(1, phoneNonce);
+        String identity = deviceId == null ? "" : deviceId.trim();
+        if (!identity.isEmpty()) appVerify.text(2, identity);
+        return accountCommand(26, 30, appVerify.finish());
     }
 
     byte[] confirm(byte[] pairingKey, XiaomiWire.Fields deviceVerify,

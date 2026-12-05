@@ -34,7 +34,11 @@ final class XiaomiBleV1 implements XiaomiWatchfaces.Link, AutoCloseable {
     }
 
     void authenticate(byte[] pairingKey) throws Exception {
-        auth.authenticate(this, pairingKey);
+        authenticate(pairingKey, null);
+    }
+
+    void authenticate(byte[] pairingKey, String deviceId) throws Exception {
+        auth.authenticate(this, pairingKey, deviceId);
         authenticated = true;
     }
 
