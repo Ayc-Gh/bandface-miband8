@@ -4,15 +4,12 @@ import static io.bandface.installer.GattPipe.COMMAND_IN;
 import static io.bandface.installer.GattPipe.COMMAND_OUT;
 import static io.bandface.installer.GattPipe.UPLOAD;
 
-import android.os.Build;
-
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayDeque;
 import java.util.Arrays;
-import java.util.Locale;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
@@ -37,16 +34,7 @@ final class XiaomiBleV1 implements XiaomiWatchfaces.Link, AutoCloseable {
     }
 
     void authenticate(byte[] pairingKey) throws Exception {
-        sendCommand(auth.hello());
-        var challenge = receive(1, 26);
-        var verify = challenge.fields().message(3).message(31);
-        String language = Locale.getDefault().getLanguage().toUpperCase(Locale.ROOT);
-        language = language.length() >= 2 ? language.substring(0, 2) : "EN";
-        sendCommand(auth.confirm(pairingKey, verify, Build.VERSION.SDK_INT, Build.MODEL, language));
-        var result = receive(1, 27).fields();
-        if (result.number(100, 0) != 0) {
-            throw new IOException("手环拒绝认证，请核对配对状态和认证密钥。");
-        }
+        auth.authenticate(this, pairingKey);
         authenticated = true;
     }
 

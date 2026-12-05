@@ -14,6 +14,7 @@ import java.util.Arrays;
 record WatchfaceFile(byte[] bytes, String id, String title, int width, int height, Bitmap preview) {
     private static final int MAX_FILE_SIZE = 10 * 1024 * 1024;
     private static final int HEADER_SIZE = 0x7c;
+    private static final byte[] V3_HEADER = {0, 0, 6, 7, 0, 2, 0, 1};
 
     static WatchfaceFile load(InputStream input, String filename) throws IOException {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
@@ -27,8 +28,11 @@ record WatchfaceFile(byte[] bytes, String id, String title, int width, int heigh
     }
 
     static WatchfaceFile parse(byte[] bytes, String filename) throws IOException {
+        if (bytes.length >= V3_HEADER.length && Arrays.equals(Arrays.copyOf(bytes, V3_HEADER.length), V3_HEADER)) {
+            throw new IOException("此文件是小米 v3 表盘。此版本仅支持带数字 ID 的 v2 表盘。");
+        }
         if (bytes.length < HEADER_SIZE || bytes[0] != 0x5a || bytes[1] != (byte) 0xa5) {
-            throw new IOException("请选择手环 8 的小米 v2 表盘文件（.bin 或 .face）。");
+            throw new IOException("请选择小米 v2 表盘文件（.bin 或 .face）。");
         }
         ByteBuffer header = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
         String id = terminated(bytes, 0x28, 0x68, StandardCharsets.US_ASCII);
@@ -40,9 +44,8 @@ record WatchfaceFile(byte[] bytes, String id, String title, int width, int heigh
         }
         int width = Short.toUnsignedInt(header.getShort(position + 4));
         int height = Short.toUnsignedInt(header.getShort(position + 6));
-        if (width == 0 || height == 0 || width > 192 || height > 490
-                || Math.abs((width * 490.0) / (height * 192.0) - 1) > 0.02) {
-            throw new IOException("预览尺寸 " + width + " × " + height + " 与手环 8 的比例不符。");
+        if (!BandModel.matchesSupportedPreview(width, height)) {
+            throw new IOException("预览尺寸 " + width + " × " + height + " 与已支持机型的屏幕比例不符。");
         }
         int dataSize = header.getInt(position + 8);
         if (dataSize <= 0 || dataSize > bytes.length - position - 12) {
@@ -55,6 +58,10 @@ record WatchfaceFile(byte[] bytes, String id, String title, int width, int heigh
         if (title.isBlank()) title = filename;
         Bitmap preview = decodePreview(bytes, position, dataSize, width, height);
         return new WatchfaceFile(bytes, id, title, width, height, preview);
+    }
+
+    boolean matches(BandModel model) {
+        return model.acceptsPreview(width, height);
     }
 
     private static String terminated(byte[] bytes, int offset, int limit, java.nio.charset.Charset encoding) {
@@ -134,7 +141,7 @@ record WatchfaceFile(byte[] bytes, String id, String title, int width, int heigh
         int metadata = data.getInt();
         int stride = Math.max(1, metadata & 15);
         int outputSize = metadata >>> 4;
-        if (outputSize < minimum || outputSize > 512 * 1024) return null;
+        if (outputSize < minimum || outputSize > 1024 * 1024) return null;
         byte[] output = new byte[outputSize];
         int cursor = 0;
         while (data.hasRemaining()) {

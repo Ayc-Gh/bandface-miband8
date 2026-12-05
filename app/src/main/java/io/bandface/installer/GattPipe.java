@@ -13,6 +13,7 @@ import android.content.Context;
 import android.os.Build;
 
 import java.io.IOException;
+import java.util.Arrays;
 import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
@@ -28,6 +29,8 @@ final class GattPipe implements AutoCloseable {
     static final UUID COMMAND_IN = uuid("0051");
     static final UUID COMMAND_OUT = uuid("0052");
     static final UUID UPLOAD = uuid("0055");
+    private static final UUID V2_READ = uuid("005e");
+    private static final UUID V2_WRITE = uuid("005f");
     private static final UUID CCCD = uuid("2902");
 
     record Frame(UUID characteristic, byte[] bytes) {}
@@ -85,7 +88,7 @@ final class GattPipe implements AutoCloseable {
         }
     };
 
-    void open(Context context, BluetoothDevice device) throws Exception {
+    boolean open(Context context, BluetoothDevice device) throws Exception {
         Pending request = begin(Operation.CONNECT, null);
         gatt = device.connectGatt(context, false, callback, BluetoothDevice.TRANSPORT_LE);
         if (gatt == null) throw new IOException("无法建立蓝牙连接。");
@@ -95,20 +98,50 @@ final class GattPipe implements AutoCloseable {
         if (!gatt.discoverServices()) throw new IOException("无法读取手环的蓝牙服务。");
         checkStatus(await(request, 12, "发现蓝牙服务"), "发现蓝牙服务");
         service = gatt.getService(SERVICE);
-        if (service == null || service.getCharacteristic(COMMAND_IN) == null
-                || service.getCharacteristic(COMMAND_OUT) == null || service.getCharacteristic(UPLOAD) == null) {
-            throw new IOException("手环未提供兼容的小米 BLE v1 表盘传输通道。");
+        boolean v1 = hasCharacteristic(COMMAND_IN) && hasCharacteristic(COMMAND_OUT) && hasCharacteristic(UPLOAD);
+        boolean v2 = !v1 && hasCharacteristic(V2_READ) && hasCharacteristic(V2_WRITE);
+        if (!v1 && !v2) {
+            throw new IOException("手环未提供兼容的小米 BLE 表盘传输通道。");
         }
 
         request = begin(Operation.MTU, null);
         if (!gatt.requestMtu(512)) throw new IOException("无法请求蓝牙传输大小。");
         int mtu = await(request, 8, "协商蓝牙传输大小");
-        if (mtu < 64) throw new IOException("蓝牙传输大小协商失败，请断开后重新连接。");
+        if (mtu < (v2 ? 23 : 64)) throw new IOException("蓝牙传输大小协商失败，请断开后重新连接。");
         packetSize = Math.min(512, mtu - 3);
 
-        subscribe(COMMAND_OUT);
-        subscribe(COMMAND_IN);
-        subscribe(UPLOAD);
+        if (v2) {
+            subscribe(V2_READ);
+        } else {
+            subscribe(COMMAND_OUT);
+            subscribe(COMMAND_IN);
+            subscribe(UPLOAD);
+        }
+        return v2;
+    }
+
+    private boolean hasCharacteristic(UUID uuid) {
+        return service != null && service.getCharacteristic(uuid) != null;
+    }
+
+    XiaomiStreamLink.Stream v2Stream() {
+        return new XiaomiStreamLink.Stream() {
+            @Override
+            public byte[] read(long remainingNanos) throws IOException, InterruptedException {
+                Frame frame = next(remainingNanos);
+                if (frame == null) return null;
+                if (!V2_READ.equals(frame.characteristic())) throw new IOException("BLE v2 通道返回了意外通知。");
+                return frame.bytes();
+            }
+
+            @Override
+            public void write(byte[] frame) throws Exception {
+                for (int offset = 0; offset < frame.length; offset += packetSize) {
+                    GattPipe.this.write(V2_WRITE, Arrays.copyOfRange(frame, offset,
+                            Math.min(frame.length, offset + packetSize)));
+                }
+            }
+        };
     }
 
     int packetSize() {
@@ -141,7 +174,7 @@ final class GattPipe implements AutoCloseable {
 
     Frame next(long remainingNanos) throws IOException, InterruptedException {
         checkFailure();
-        Frame frame = remainingNanos > 0 ? notifications.poll(remainingNanos, TimeUnit.NANOSECONDS) : null;
+        Frame frame = remainingNanos > 0 ? notifications.poll(remainingNanos, TimeUnit.NANOSECONDS) : notifications.poll();
         checkFailure();
         return frame;
     }

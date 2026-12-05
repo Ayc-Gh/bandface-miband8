@@ -1,5 +1,7 @@
 package io.bandface.installer;
 
+import android.os.Build;
+
 import org.bouncycastle.crypto.InvalidCipherTextException;
 import org.bouncycastle.crypto.engines.AESEngine;
 import org.bouncycastle.crypto.modes.CCMBlockCipher;
@@ -14,11 +16,14 @@ import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.Arrays;
+import java.util.Locale;
 
+import javax.crypto.Cipher;
 import javax.crypto.Mac;
+import javax.crypto.spec.IvParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 
-/** Xiaomi BLE v1 mutual authentication, adapted from Gadgetbridge's XiaomiAuthService. */
+/** Xiaomi mutual authentication and session ciphers, adapted from Gadgetbridge's XiaomiAuthService. */
 final class XiaomiAuth implements AutoCloseable {
     private static final byte[] LABEL = "miwear-auth".getBytes(StandardCharsets.US_ASCII);
     private final byte[] phoneNonce = new byte[16];
@@ -29,6 +34,18 @@ final class XiaomiAuth implements AutoCloseable {
 
     XiaomiAuth() {
         new SecureRandom().nextBytes(phoneNonce);
+    }
+
+    void authenticate(XiaomiWatchfaces.Link link, byte[] pairingKey) throws Exception {
+        link.sendCommand(hello());
+        var challenge = link.receive(1, 26).fields().message(3).message(31);
+        String language = Locale.getDefault().getLanguage().toUpperCase(Locale.ROOT);
+        language = language.length() >= 2 ? language.substring(0, 2) : "EN";
+        String model = Build.MODEL == null ? "Android" : Build.MODEL;
+        link.sendCommand(confirm(pairingKey, challenge, Build.VERSION.SDK_INT, model, language));
+        if (link.receive(1, 27).fields().number(100, 0) != 0) {
+            throw new IOException("手环拒绝认证，请核对配对状态和认证密钥。");
+        }
     }
 
     byte[] hello() {
@@ -74,6 +91,22 @@ final class XiaomiAuth implements AutoCloseable {
 
     byte[] decrypt(byte[] ciphertext) throws GeneralSecurityException {
         return ccm(false, incomingKey, nonce(incomingPrefix, 0), ciphertext);
+    }
+
+    byte[] encryptV2(byte[] plaintext) throws GeneralSecurityException {
+        return ctr(Cipher.ENCRYPT_MODE, outgoingKey, plaintext);
+    }
+
+    byte[] decryptV2(byte[] ciphertext) throws GeneralSecurityException {
+        return ctr(Cipher.DECRYPT_MODE, incomingKey, ciphertext);
+    }
+
+    private static byte[] ctr(int mode, byte[] key, byte[] data) throws GeneralSecurityException {
+        if (key == null) throw new GeneralSecurityException("认证会话无效。");
+        // Xiaomi v2 uses the directional session key as the initial counter block.
+        Cipher cipher = Cipher.getInstance("AES/CTR/NoPadding");
+        cipher.init(mode, new SecretKeySpec(key, "AES"), new IvParameterSpec(key));
+        return cipher.doFinal(data);
     }
 
     private static byte[] ccm(boolean encrypt, byte[] key, byte[] nonce, byte[] data)

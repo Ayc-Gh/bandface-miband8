@@ -47,10 +47,17 @@ GitHub 仓库指向 Codeberg。分析以 Codeberg 提交 `87c7c32a6a4aa63b61d88a
 | 安装 | `XiaomiWatchfaceService`、`wear_watch_face.proto` | 表盘命令类型 4，子类型 4 发起安装，子类型 1 启用，子类型 0 读回列表。 |
 | 上传 | `XiaomiDataUploadService`、`wear_mass.proto` | 命令类型 22，表盘数据类型 16。先协商文件大小、MD5、起始偏移和分片长度，再在数据通道发送含 CRC32 的分片。 |
 
-安装成功的判据是回读表盘列表中，ID 对应条目的启用标志为真。仅收到 BLE 传输 ACK 时，界面不会显示成功。遇到已安装的同 ID 状态，应用保留手环上的旧表盘并提示用户处理。本项目保留了命令层的文件校验和状态校验，只有通过配对认证才发送表盘安装命令。
+安装成功的判据是回读表盘列表中，ID 对应条目的启用标志为真。遇到已安装的同 ID 状态，应用先提示用户确认重装。所有表盘操作在配对认证完成后才发送。
 
 小米官方把手环 8 的连接方式列为 BLE，Gadgetbridge 也将其归入需要配对密钥的 Xiaomi protobuf 系列。2026-12-05 在小米手环 8 NFC 上验证了这条链路。腕上表盘 v1.0 在 OPPO Find X7 Ultra 上与手环完成认证，直接传输「墨刻·龙藏」（表盘 ID `261218091`），并从手环列表中读回启用状态。 [小米手环 8 规格](https://www.mi.com/uk/product/xiaomi-smart-band-8/specs/) · [Gadgetbridge Xiaomi protobuf 设备文档](https://freeyourgadget.codeberg.page/gadgetbridge_org/basics/topics/xiaomi-protobuf/)
 
 ## 开源实现归属
 
 移植参考包括 Gadgetbridge 的 `XiaomiAuthService`（Andreas Shimokawa、José Rebelo、Yoran Vulker）、`XiaomiCharacteristicV1`、`XiaomiWatchfaceService`（José Rebelo）、`XiaomiDataUploadService`（Andreas Shimokawa、José Rebelo）、`XiaomiFWHelper` 和 `XiaomiBitmapUtils`。上游许可为 AGPL-3.0，相关源码改编随本项目按同一许可提供。 [Gadgetbridge 许可](https://codeberg.org/Freeyourgadget/Gadgetbridge/src/commit/87c7c32a6a4aa63b61d88aa817d1063eef656ea7/LICENSE)
+
+## 手环 9 至 11 的链路
+
+- `MiBand9Coordinator`、`MiBand9ProCoordinator`、`MiBand10Coordinator` 和 `MiBand10ProCoordinator` 选择经典蓝牙。`MiBand11Coordinator` 继承手环 10 的连接配置。应用在配对后的设备上连接 SPP 服务 UUID `1101`，先查询串口协议版本，按应答选择 v1 或 v2。 [Gadgetbridge 机型源码](https://codeberg.org/Freeyourgadget/Gadgetbridge/src/commit/87c7c32a6a4aa63b61d88aa817d1063eef656ea7/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/devices/xiaomi/watches)
+- `MiBand9ActiveCoordinator` 和 `MiBand11ActiveCoordinator` 使用 BLE。上游在 `FE95` 服务发现完整的 v1 特征值时用 v1，v2 通过 `005e` 接收和 `005f` 发送串口帧。 [Gadgetbridge 小米传输源码](https://codeberg.org/Freeyourgadget/Gadgetbridge/src/commit/87c7c32a6a4aa63b61d88aa817d1063eef656ea7/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/service/devices/xiaomi)
+- RFCOMM 和 BLE v2 复用既有的配对认证和表盘 protobuf 指令。v2 握手后，控制命令按方向用 AES-CTR 编码，表盘数据沿上传通道传输。帧参数、CRC 和重传行为参考 `XiaomiSppPacketV1`、`XiaomiSppPacketV2`、`XiaomiSppProtocolV2` 和 `XiaomiBleProtocolV2`。 [Gadgetbridge 小米 protobuf 设备文档](https://gadgetbridge.org/basics/topics/xiaomi-protobuf/)
+- v2 表盘的预览尺寸用于在安装前检查目标机型。小米 v3 文件头和预览结构独立，上游安装器也会拒绝缺少数字 ID 的表盘，当前版本保留这项限制。 [Gadgetbridge 表盘解析与安装代码](https://codeberg.org/Freeyourgadget/Gadgetbridge/src/commit/87c7c32a6a4aa63b61d88aa817d1063eef656ea7/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/devices/xiaomi)

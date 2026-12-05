@@ -52,7 +52,6 @@ import java.util.Locale;
 import java.util.Objects;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.regex.Pattern;
 
 @SuppressLint("MissingPermission")
 public final class MainActivity extends Activity {
@@ -67,9 +66,7 @@ public final class MainActivity extends Activity {
     private static final int BLUETOOTH_PERMISSIONS = 2;
     private static final int ENABLE_BLUETOOTH = 3;
     private static final int PICK_PAIRING_LOG = 4;
-    private static final Pattern BAND_NAME = Pattern.compile(
-            "^(?:Xiaomi (?:Smart )?Band 8|小米手环 ?8)(?: ?NFC(?:版)?)?(?:[ _-][0-9A-Z]{4})?$",
-            Pattern.CASE_INSENSITIVE);
+    private record Band(BluetoothDevice device, BandModel model) {}
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
@@ -91,7 +88,7 @@ public final class MainActivity extends Activity {
     private ProgressBar progress;
     private BluetoothLeScanner scanner;
     private ScanCallback scanCallback;
-    private BluetoothDevice selectedBand;
+    private Band selectedBand;
     private WatchfaceFile selectedFace;
     private WatchfaceManagerDialog watchfaceManager;
     private Thread transferThread;
@@ -145,12 +142,12 @@ public final class MainActivity extends Activity {
         LinearLayout hero = column();
         hero.setPadding(dp(18), dp(17), dp(18), dp(17));
         hero.setBackground(shape(0xff263326, 19, 0xff3b5236));
-        add(hero, text("小米手环 8 NFC", 26, ACCENT, true), 0);
+        add(hero, text("小米手环 8–11", 26, ACCENT, true), 0);
         add(hero, text("通过蓝牙安装、切换和管理表盘。", 13, TEXT, false), 5);
         add(page, hero, 16);
 
         LinearLayout device = section(page, "手环");
-        deviceState = text("搜索附近或已配对的手环 8。", 13, MUTED, false);
+        deviceState = text("搜索附近或已配对的小米手环。", 13, MUTED, false);
         add(device, deviceState, 4);
         discovered = column();
         add(device, discovered, 0);
@@ -197,7 +194,7 @@ public final class MainActivity extends Activity {
         });
 
         LinearLayout file = section(page, "表盘文件");
-        fileState = text("选择手环 8 的 .bin 或 .face 文件。", 13, MUTED, false);
+        fileState = text("选择为目标机型制作的 .bin 或 .face 表盘。", 13, MUTED, false);
         add(file, fileState, 4);
         fileDetails = row();
         fileDetails.setVisibility(View.GONE);
@@ -285,21 +282,25 @@ public final class MainActivity extends Activity {
     }
 
     private void showBand(BluetoothDevice band, String name) {
-        if (name == null || !BAND_NAME.matcher(name.trim()).matches()) return;
+        BandModel model = BandModel.fromBluetoothName(name);
+        if (model == null) return;
         String address = band.getAddress();
         if (!displayedBands.add(address)) return;
         String suffix = address.substring(address.length() - 5);
         Button button = button(name + " · " + suffix, false, view -> {
             if (autofilledKey && autofilledAddress == null) autofilledAddress = address;
-            if (autofilledKey && !PairingLogZip.matchesAddress(address, autofilledAddress)) {
+            boolean changedDevice = selectedBand != null && !address.equals(selectedBand.device().getAddress());
+            if ((autofilledKey && !PairingLogZip.matchesAddress(address, autofilledAddress))
+                    || (!autofilledKey && changedDevice && keyInput.length() > 0)) {
                 keyInput.getText().clear();
                 showLogState("已切换手环，请导入对应日志或手动输入密钥。", MUTED);
             }
-            selectedBand = band;
+            selectedBand = new Band(band, model);
             endScan(false);
             deviceState.setText("已选择 " + name + " · " + suffix);
             discovered.removeAllViews();
             resetTransferFeedback();
+            updateFileCompatibility();
             refreshButtons();
         });
         add(discovered, button, 5);
@@ -322,7 +323,7 @@ public final class MainActivity extends Activity {
         if (updateStatus) {
             if (!displayedBands.isEmpty()) deviceState.setText("选择要使用的手环。");
             else if (selectedBand == null) {
-                deviceState.setText("未发现手环 8。请唤醒手环，并暂时退出正在连接它的应用。");
+                deviceState.setText("未发现支持的手环。请在小米运动健康中完成配对后再搜索。");
             } else deviceState.setText("未发现其他手环。已保留所选设备。");
         }
     }
@@ -348,7 +349,7 @@ public final class MainActivity extends Activity {
     }
 
     private void loadPairingLog(Uri uri) {
-        String address = selectedBand == null ? null : selectedBand.getAddress();
+        String address = selectedBand == null ? null : selectedBand.device().getAddress();
         importingLog = true;
         showLogState("正在读取日志 ZIP…", MUTED);
         refreshButtons();
@@ -373,7 +374,7 @@ public final class MainActivity extends Activity {
     private void showPairingLog(PairingLogZip.Result result, String address) {
         if (destroyed) return;
         importingLog = false;
-        String currentAddress = selectedBand == null ? null : selectedBand.getAddress();
+        String currentAddress = selectedBand == null ? null : selectedBand.device().getAddress();
         if (!Objects.equals(address, currentAddress)) {
             showLogState("手环已更换，请重新导入对应日志。", ERROR);
         } else {
@@ -437,8 +438,7 @@ public final class MainActivity extends Activity {
         if (destroyed) return;
         importing = false;
         selectedFace = face;
-        fileState.setText("文件已就绪");
-        fileState.setTextColor(ACCENT);
+        updateFileCompatibility();
         if (face.preview() != null) {
             ImageView image = new ImageView(this);
             image.setImageBitmap(face.preview());
@@ -461,12 +461,33 @@ public final class MainActivity extends Activity {
         refreshButtons();
     }
 
+    private void updateFileCompatibility() {
+        if (selectedFace == null) return;
+        if (selectedBand == null) {
+            fileState.setText("已读取文件。选择手环后核对尺寸。");
+            fileState.setTextColor(MUTED);
+        } else if (selectedFace.matches(selectedBand.model())) {
+            fileState.setText("预览尺寸符合 " + selectedBand.model().label());
+            fileState.setTextColor(ACCENT);
+        } else {
+            fileState.setText("预览尺寸与 " + selectedBand.model().label() + "（"
+                    + selectedBand.model().screenSize() + "）不符。");
+            fileState.setTextColor(ERROR);
+        }
+    }
+
+    private boolean compatibleFileSelected() {
+        return selectedBand != null && selectedFace != null && selectedFace.matches(selectedBand.model());
+    }
+
     private void confirmInstall() {
-        if (transferring || importingLog || selectedBand == null || selectedFace == null) return;
+        if (transferring || importingLog || !compatibleFileSelected()) return;
         if (!verifyBandAccess()) return;
         new AlertDialog.Builder(this)
                 .setTitle("安装这个表盘？")
-                .setMessage(selectedFace.title() + "\n\n传输时请让手环靠近手机，并保持本页打开。")
+                .setMessage(selectedFace.title() + "\n目标机型 · " + selectedBand.model().label()
+                        + "\n\n请确认表盘是为该机型制作的。同尺寸的不同机型也可能使用不同的表盘资源。"
+                        + "\n传输时请让手环靠近手机，并保持本页打开。")
                 .setNegativeButton("返回", null)
                 .setPositiveButton("安装", (dialog, which) -> startTransfer(false))
                 .show();
@@ -474,7 +495,7 @@ public final class MainActivity extends Activity {
 
     private void manageWatchfaces() {
         if (transferring || importing || importingLog || selectedBand == null || !verifyBandAccess()) return;
-        BluetoothDevice band = selectedBand;
+        Band band = selectedBand;
         endScan(false);
         discovered.removeAllViews();
         watchfaceManager = new WatchfaceManagerDialog(this, worker, readKey(),
@@ -513,12 +534,16 @@ public final class MainActivity extends Activity {
     }
 
     private void startTransfer(boolean reinstall) {
+        if (!compatibleFileSelected()) {
+            finishTransfer("请选择为当前手环制作的表盘文件。", ERROR);
+            return;
+        }
         if (!keyText().matches("[a-fA-F0-9]{32}")) {
             finishTransfer("请输入 32 位十六进制认证密钥。", ERROR);
             return;
         }
         byte[] key = readKey();
-        BluetoothDevice band = selectedBand;
+        Band band = selectedBand;
         WatchfaceFile face = selectedFace;
         endScan(false);
         discovered.removeAllViews();
@@ -577,21 +602,47 @@ public final class MainActivity extends Activity {
         });
     }
 
-    private XiaomiWatchfaces.Connections bandConnections(BluetoothDevice band, byte[] key,
+    private XiaomiWatchfaces.Connections bandConnections(Band band, byte[] key,
                                                           XiaomiWatchfaces.Progress feedback) {
         return new XiaomiWatchfaces.Connections() {
             @Override
             public <T> T withLink(XiaomiWatchfaces.Operation<T> operation) throws Exception {
                 if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
-                try (GattPipe pipe = new GattPipe(); XiaomiBleV1 link = new XiaomiBleV1(pipe)) {
-                    pipe.open(getApplicationContext(), band);
-                    feedback.update("正在验证手环身份", 0);
-                    link.authenticate(key);
-                    if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
-                    return operation.run(link);
+                if (band.model().transport() == BandModel.Transport.CLASSIC) {
+                    feedback.update("正在连接经典蓝牙串口", 0);
+                    try (ClassicPipe pipe = new ClassicPipe()) {
+                        pipe.open(band.device());
+                        return runStreamOperation(pipe, true, key, feedback, operation);
+                    }
+                }
+                try (GattPipe pipe = new GattPipe()) {
+                    if (pipe.open(getApplicationContext(), band.device())) {
+                        return runStreamOperation(pipe.v2Stream(), false, key, feedback, operation);
+                    }
+                    try (XiaomiBleV1 link = new XiaomiBleV1(pipe)) {
+                        feedback.update("正在验证手环身份", 0);
+                        link.authenticate(key);
+                        return runConnected(operation, link);
+                    }
                 }
             }
         };
+    }
+
+    private static <T> T runStreamOperation(XiaomiStreamLink.Stream stream, boolean classic, byte[] key,
+                                            XiaomiWatchfaces.Progress feedback, XiaomiWatchfaces.Operation<T> operation)
+            throws Exception {
+        try (XiaomiStreamLink link = new XiaomiStreamLink(stream, classic)) {
+            feedback.update("正在验证手环身份", 0);
+            link.authenticate(key);
+            return runConnected(operation, link);
+        }
+    }
+
+    private static <T> T runConnected(XiaomiWatchfaces.Operation<T> operation, XiaomiWatchfaces.Link link)
+            throws Exception {
+        if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
+        return operation.run(link);
     }
 
     private void confirmReinstall(String title) {
@@ -665,13 +716,13 @@ public final class MainActivity extends Activity {
         chooseButton.setEnabled(pickingEnabled);
         importLogButton.setEnabled(pickingEnabled);
         keyInput.setEnabled(!transferring && !importingLog);
-        installButton.setEnabled(pickingEnabled && selectedBand != null && selectedFace != null);
+        installButton.setEnabled(pickingEnabled && compatibleFileSelected());
         installButton.setAlpha(installButton.isEnabled() ? 1f : 0.55f);
         if (!transferring && progress.getVisibility() == View.GONE
                 && transferState.getCurrentTextColor() == MUTED && !cancelRequested) {
             String ready = keyText().matches("[a-fA-F0-9]{32}") ? "表盘和手环已就绪。"
                     : "输入密钥后即可安装。";
-            status(selectedBand != null && selectedFace != null ? ready : "等待选择手环和表盘。", MUTED);
+            status(compatibleFileSelected() ? ready : "等待选择手环和兼容的表盘。", MUTED);
         }
     }
 
