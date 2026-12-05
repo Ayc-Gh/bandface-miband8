@@ -1,18 +1,14 @@
 package io.bandface.installer;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
-import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.zip.CRC32;
 
 /** Watchface install and activation commands, adapted from Gadgetbridge's Xiaomi services. */
 final class XiaomiWatchfaces {
     private static final int WATCHFACE = 4;
-    private static final int DATA = 22;
-    private static final int WATCHFACE_DATA_TYPE = 16;
 
     interface Link {
         void sendCommand(byte[] bytes) throws Exception;
@@ -271,41 +267,8 @@ final class XiaomiWatchfaces {
 
     private static void upload(Link link, byte[] bytes, Progress progress, boolean fromStart) throws Exception {
         byte[] md5 = MessageDigest.getInstance("MD5").digest(bytes);
-        byte[] request = new XiaomiWire.Writer().number(1, WATCHFACE_DATA_TYPE)
-                .bytes(2, md5).number(3, bytes.length).finish();
-        byte[] message = new XiaomiWire.Writer().bytes(1, request).finish();
-        link.sendCommand(XiaomiWire.command(DATA, 0, 24, message));
-        var response = link.receive(DATA, 0).fields();
-        var ack = response.message(24).message(2);
-        int status = ack.number(2, response.number(100, 0));
-        int resume = ack.number(4, 0);
-        int chunkSize = ack.number(5, 2048);
-        byte[] returnedMd5 = ack.bytes(1);
-        if (status != 0 || resume < 0 || resume > bytes.length || chunkSize < 64 || chunkSize > 32768
-                || (returnedMd5.length != 0 && !MessageDigest.isEqual(md5, returnedMd5))) {
-            throw new IOException("手环返回无效的上传参数，状态 " + status + "。");
-        }
-        if (fromStart && resume != 0) throw new IOException("手环返回了续传偏移，请稍后重试完整上传。");
-
-        ByteBuffer payload = ByteBuffer.allocate(26 + bytes.length - resume).order(ByteOrder.LITTLE_ENDIAN);
-        payload.put((byte) 0).put((byte) WATCHFACE_DATA_TYPE).put(md5)
-                .putInt(bytes.length).put(bytes, resume, bytes.length - resume);
-        CRC32 crc = new CRC32();
-        crc.update(payload.array(), 0, payload.position());
-        payload.putInt((int) crc.getValue());
-
-        int partSize = chunkSize - 4;
-        int parts = (payload.capacity() + partSize - 1) / partSize;
-        if (parts > 65535) throw new IOException("手环的分片容量不足。");
-        String uploading = fromStart ? "正在从头上传表盘" : "正在传输表盘";
-        for (int i = 0; i < parts; i++) {
-            int offset = i * partSize;
-            int length = Math.min(partSize, payload.capacity() - offset);
-            byte[] part = ByteBuffer.allocate(4 + length).order(ByteOrder.LITTLE_ENDIAN)
-                    .putShort((short) parts).putShort((short) (i + 1)).put(payload.array(), offset, length).array();
-            link.sendPart(part);
-            progress.update(uploading, (i + 1) * 100 / parts);
-        }
+        XiaomiDataUpload.send(link, XiaomiDataUpload.WATCHFACE, new ByteArrayInputStream(bytes), bytes.length,
+                md5, fromStart, fromStart ? "正在从头上传表盘" : "正在传输表盘", progress);
     }
 
     private static byte[] watchfaceCommand(int subtype, XiaomiWire.Writer message) {

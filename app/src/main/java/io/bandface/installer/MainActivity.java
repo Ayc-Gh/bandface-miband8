@@ -67,6 +67,7 @@ public final class MainActivity extends Activity {
     private static final int BLUETOOTH_PERMISSIONS = 2;
     private static final int ENABLE_BLUETOOTH = 3;
     private static final int PICK_PAIRING_LOG = 4;
+    private static final int PICK_FIRMWARE = 5;
     private record Band(BluetoothDevice device, BandModel model) {}
     private record ConnectionSettings(BandModel.Transport transport, String deviceId) {}
 
@@ -79,6 +80,7 @@ public final class MainActivity extends Activity {
     private Button scanButton;
     private Button manageButton;
     private Button connectionButton;
+    private Button firmwareButton;
     private Button chooseButton;
     private Button importLogButton;
     private Button installButton;
@@ -96,6 +98,7 @@ public final class MainActivity extends Activity {
     private boolean useBleV2;
     private WatchfaceFile selectedFace;
     private WatchfaceManagerDialog watchfaceManager;
+    private FirmwareUpdateDialog firmwareUpdate;
     private Thread transferThread;
     private volatile boolean cancelRequested;
     private boolean importing;
@@ -223,6 +226,10 @@ public final class MainActivity extends Activity {
         cancelButton = button("取消连接或传输", false, view -> cancelTransfer());
         cancelButton.setVisibility(View.GONE);
         add(actions, cancelButton, 6);
+
+        LinearLayout firmware = section(page, "固件");
+        firmwareButton = button("手环固件升级", false, view -> openFirmwareUpdate());
+        add(firmware, firmwareButton, 6);
         page.requestFocus();
     }
 
@@ -357,6 +364,7 @@ public final class MainActivity extends Activity {
         if (data == null || data.getData() == null) return;
         if (request == PICK_FILE) loadFile(data.getData());
         if (request == PICK_PAIRING_LOG) loadPairingLog(data.getData());
+        if (request == PICK_FIRMWARE && firmwareUpdate != null) firmwareUpdate.load(data.getData());
     }
 
     private void loadPairingLog(Uri uri) {
@@ -513,6 +521,22 @@ public final class MainActivity extends Activity {
         watchfaceManager = new WatchfaceManagerDialog(this, worker, readKey(),
                 (key, feedback) -> bandConnections(band, settings, key, feedback));
         watchfaceManager.show();
+    }
+
+    private void openFirmwareUpdate() {
+        if (transferring || importing || importingLog) return;
+        Band band = selectedBand;
+        endScan(false);
+        discovered.removeAllViews();
+        if (band == null || band.model() != BandModel.BAND_8 || !hasBluetoothPermissions()
+                || !keyText().matches("[a-fA-F0-9]{32}")) {
+            firmwareUpdate = new FirmwareUpdateDialog(this, worker, null, null, () -> pickDocument(PICK_FIRMWARE));
+            return;
+        }
+        ConnectionSettings settings = connectionSettings(band);
+        firmwareUpdate = new FirmwareUpdateDialog(this, worker, readKey(),
+                (key, feedback) -> bandConnections(band, settings, key, feedback),
+                () -> pickDocument(PICK_FIRMWARE));
     }
 
     private ConnectionSettings connectionSettings(Band band) {
@@ -789,6 +813,7 @@ public final class MainActivity extends Activity {
         connectionButton.setEnabled(pickingEnabled && selectedBand != null);
         manageButton.setAlpha(manageButton.isEnabled() ? 1f : 0.55f);
         chooseButton.setEnabled(pickingEnabled);
+        firmwareButton.setEnabled(pickingEnabled);
         importLogButton.setEnabled(pickingEnabled);
         keyInput.setEnabled(!transferring && !importingLog);
         installButton.setEnabled(pickingEnabled && compatibleFileSelected());
@@ -833,6 +858,7 @@ public final class MainActivity extends Activity {
     protected void onDestroy() {
         destroyed = true;
         if (watchfaceManager != null) watchfaceManager.close();
+        if (firmwareUpdate != null) firmwareUpdate.close();
         if (transferring) cancelTransfer();
         worker.shutdownNow();
         super.onDestroy();

@@ -2,16 +2,23 @@
 
 下载所选的 `.bin`，在[腕上表盘](../)中点「选择文件」，核对标题和 ID 后点「安装并启用」。下方的预览是静态示例，手环会根据实际时间和设备数据更新动态内容。
 
+## 墨刻·唐时手绘天气息屏版
+
+<img src="previews/Moke-Tang-AOD-Weather-Ink-Larger-preview.png" alt="唐时手绘天气息屏版的雷阵雨示例" width="192">
+
+此版放大了息屏右上的叠排时间和左下的竖排时称，底部可以显示 24 种手绘天气图标。亮屏沿用龙藏数字版。安装后可在手环「设置 → 显示 → 息屏显示」开启息屏，并在小米运动健康的设备页开启天气同步。安装包已通过亮屏和息屏双层解包、天气索引和字形边界校验，手环息屏时的天气显示和刷新待真机验证。
+
 ## 墨刻·唐时竖排息屏版
 
 <img src="previews/Moke-Tang-AOD-Vertical-preview.png" alt="19:05 的唐时竖排息屏预览" width="192">
 
-亮屏沿用龙藏数字版。息屏左上显示时辰，右上将小时和分钟上下排列，左下显示敦煌《十二时行孝文》的时称，右下显示辰刻。装好后可到手环「设置 → 显示 → 息屏显示」开启。龙藏数字版和息屏版共用 ID `261218097`，两版互换可用应用的同 ID 重装功能。
+亮屏沿用龙藏数字版。息屏左上显示时辰，右上将小时和分钟上下排列，左下显示敦煌《十二时行孝文》的时称，右下显示辰刻。装好后可到手环「设置 → 显示 → 息屏显示」开启。龙藏数字版、竖排息屏版和手绘天气息屏版共用 ID `261218097`，各版本互换可用应用的同 ID 重装功能。
 
 ## 下载与预览
 
 | 表盘 | 手环 ID | 文件 | 预览 |
 | --- | --- | --- | --- |
+| 墨刻·唐时 · 手绘天气息屏版 | `261218097` | [BIN](bin/Moke-Tang-LongCangDigits-AOD-Weather-MiBand8-NFC.bin) | [预览](previews/Moke-Tang-AOD-Weather-Ink-Larger-preview.png) |
 | 墨刻·唐时 · 竖排息屏版 | `261218097` | [BIN](bin/Moke-Tang-LongCangDigits-AOD-MiBand8-NFC.bin) | [预览](previews/Moke-Tang-AOD-Vertical-preview.png) |
 | 墨刻·唐时 · 龙藏数字版 | `261218097` | [BIN](bin/Moke-Tang-LongCangDigits-MiBand8-NFC.bin) | [预览](previews/Moke-Tang-LongCangDigits-preview.png) |
 | 墨刻·唐时 | `261218096` | [BIN](bin/Moke-LongCang-Tang-MiBand8-NFC.bin) | [预览](previews/Moke-LongCang-Tang-preview.png) |
