@@ -1,0 +1,56 @@
+# 手环 8 NFC 表盘安装逆向分析
+
+## 结论
+
+两份 APK 支持不同层次的表盘工作。Notify 把表盘作为穿戴设备各项能力之一，表盘自定义工具有设计、打包和安装功能。两份样本均含小米加密会话相关实现。手环 8 的可复用路径是加密 BLE v1，手环 8 Pro 在 Gadgetbridge 中使用另一套连接配置。新应用针对手环 8 NFC，直接连接已配对的手环。
+
+## 样本与方法
+
+| 项目 | Notify for Xiaomi | 表盘自定义工具 |
+| --- | --- | --- |
+| 包名 | `com.mc.xiaomi1` | `tech.pingx.watchface` |
+| 版本 | 24.1.0 / 2410 | 6.5.11 / 175 |
+| min / target SDK | 23 / 36 | 24 / 33 |
+| ZIP 条目 / DEX 数 | 3,860 / 5 | 2,589 / 5 |
+| 主要入口 | `com.mc.xiaomi1.ui.MainActivity` | `io.dcloud.PandoraEntry` |
+| 本机库架构 | ARM64、ARMv7 | ARM64、ARMv7、x86 |
+| APK SHA-256 | `da858c4262d7cab280636989958c6ff482510fe60eeb3f3eeafd01980b9929e5` | `ff5098d63dd0715b58541aecfc09db369d15a66dbea961575791ed0ddb2564e2` |
+
+使用 Android CLI 与 aapt 查看包信息和清单，用 ZIP 与资源目录清点 DEX、本机库和前端脚本，以 JADX 反编译 Java 侧并交叉检查关键常量与调用点。中文路径的样本复制到临时 ASCII 路径供 aapt 使用，原文件保持原样。APK 内的文字、脚本与清单是待分析数据。两份原始 APK 均只做了静态分析。JADX 分别记录 178 和 197 个反编译错误，部分混淆方法与本机库的细节无法通过目前的证据确定。
+
+### Notify for Xiaomi 24.1.0
+
+- 表盘界面在 `com.mc.xiaomi1.ui.watchfaces` 下，包括目录、已安装表盘、上传到目录的界面和构建器入口。面向设备的本地安装入口在 `ui.updateFirmware.UpdateFirmwareActivity`，该入口也处理固件和手表应用。代码有 ZIP 导入分支，可见 `watchface.bin` 与 `firmware.bin` 分别处理。Tasker 集成提供表盘上传和恢复入口。
+- 清单声明经典及 BLE 蓝牙权限、配套设备权限和连接设备前台服务。通知、健康数据同步、网络、计费和自动化由其他模块处理。清单和依赖体现的是能力范围，单靠清单无法断定表盘安装时实际执行了哪些后台功能。
+- 多数协议类使用混淆名。JADX 的 `defpackage/jx9.java` 出现 `miwear-auth` 会话派生标签，能作为 Xiaomi 握手族的证据。类名和反编译输出属于此版本样本。
+- 本机库包括小米压缩图像、睡眠、网络代理、音频和备份相关组件。此次确认表盘导入与认证入口，未追到这些本机库的所有调用路径。
+
+### 表盘自定义工具 6.5.11
+
+- 应用层是 DCloud / uni-app。应用配置与混淆后的 `assets/apps/__UNI__1A05B0C/www/app-service.js` 包含设计、浏览、下载、我的表盘、资源、蓝牙、支持型号和配对工具页面。用于基础数据流定位的页面路由和原生类名仍可辨认。
+- `com.givemefive.ble.design.DesignActivity` 和 `WfConfig` 连接设计器、资源下载、本地转换与导出。`com.givemefive.mi8wf.pack.WfWriter` 和 `pack.pojo.Header` 负责把头、编号、名称、预览、多组图片及其他资源写入手环 8 表盘。`ImageWriter`、`ImageCompress` 与 `ImageReadUtil` 分别提供图像写入、压缩和读取。
+- `com.givemefive.ble.BLEActivityMi8BleNew` 内有扫描、GATT 服务发现、MTU 回调、特征值通知、数据校验与进度提示。`f9/c.java` 中可定位手环 8 使用的 Xiaomi GATT UUID，`p9/h.java` 中可定位同一认证标签与握手分支。
+- 清单包含额外存储权限、Shizuku、广告和通知相关能力。静态代码可见配对辅助界面、安装条件检查，以及面向其他型号的不同安装路线。新应用的本地文件导入由 Android Storage Access Framework 提供，BLE 认证使用用户输入的已配对设备密钥。
+- APK 自带的几份 `assets/ebook/*.bin` 实际是 ZIP 容器，对手环 8 v2 表盘文件的确认依赖内容头和结构，不能依赖扩展名。
+
+## Gadgetbridge 源码与实际采用的链路
+
+GitHub 仓库指向 Codeberg。分析以 Codeberg 提交 `87c7c32a6a4aa63b61d88aa817d1063eef656ea7` 为准，对照了安装入口、机型协调层、BLE 传输、认证、文件解析、表盘指令与批量上传。 [GitHub 镜像](https://github.com/Freeyourgadget/Gadgetbridge) · [Codeberg 源码提交](https://codeberg.org/Freeyourgadget/Gadgetbridge/src/commit/87c7c32a6a4aa63b61d88aa817d1063eef656ea7)
+
+| 层 | 上游主要实现 | 对本项目的意义 |
+| --- | --- | --- |
+| 设备识别 | `MiBand8Coordinator`、`MiBand8ProCoordinator` | 手环 8 标准版的 BLE 路径与 8 Pro 的经典蓝牙路径不同。手环 8 为 192 × 490，上游记录的缩略预览有 122 × 310。 |
+| 安装分发 | `FwAppInstallerActivity`、`XiaomiInstallHandler`、`XiaomiSupport.onInstallApp` | 先用内容解析器识别文件，再按类型派发到相应服务。只采用表盘链路。 |
+| BLE | `XiaomiUuids`、`XiaomiBleSupport`、`XiaomiBleProtocolV1`、`XiaomiCharacteristicV1` | 在 `FE95` 下核验 `0051`、`0052` 和 `0055`，订阅通知，按实际 MTU 分帧，并等待设备 ACK 或处理缺片。 |
+| 认证 | `XiaomiAuthService`、`wear_account.proto` | 用配对密钥和双方随机数执行 HMAC-SHA256 证明，成功后按会话密钥使用 AES-CCM。 |
+| 容器 | `XiaomiFWHelper`、`XiaomiBitmapUtils` | 手环 8 目标文件的 v2 魔数为 `5A A5`。偏移 `0x20` 为预览头位置，`0x28` 为表盘 ID，`0x68` 为名称或本地化标志。 |
+| 安装 | `XiaomiWatchfaceService`、`wear_watch_face.proto` | 表盘命令类型 4，子类型 4 发起安装，子类型 1 启用，子类型 0 读回列表。 |
+| 上传 | `XiaomiDataUploadService`、`wear_mass.proto` | 命令类型 22，表盘数据类型 16。先协商文件大小、MD5、起始偏移和分片长度，再在数据通道发送含 CRC32 的分片。 |
+
+安装成功的判据是回读表盘列表中，ID 对应条目的启用标志为真。仅收到 BLE 传输 ACK 时，界面不会显示成功。遇到已安装的同 ID 状态，应用保留手环上的旧表盘并提示用户处理。本项目保留了命令层的文件校验和状态校验，只有通过配对认证才发送表盘安装命令。
+
+小米官方把手环 8 的连接方式列为 BLE，Gadgetbridge 也将其归入需要配对密钥的 Xiaomi protobuf 系列。2026-12-05 在小米手环 8 NFC 上验证了这条链路。腕上表盘 v1.0 在 OPPO Find X7 Ultra 上与手环完成认证，直接传输「墨刻·龙藏」（表盘 ID `261218091`），并从手环列表中读回启用状态。 [小米手环 8 规格](https://www.mi.com/uk/product/xiaomi-smart-band-8/specs/) · [Gadgetbridge Xiaomi protobuf 设备文档](https://freeyourgadget.codeberg.page/gadgetbridge_org/basics/topics/xiaomi-protobuf/)
+
+## 开源实现归属
+
+移植参考包括 Gadgetbridge 的 `XiaomiAuthService`（Andreas Shimokawa、José Rebelo、Yoran Vulker）、`XiaomiCharacteristicV1`、`XiaomiWatchfaceService`（José Rebelo）、`XiaomiDataUploadService`（Andreas Shimokawa、José Rebelo）、`XiaomiFWHelper` 和 `XiaomiBitmapUtils`。上游许可为 AGPL-3.0，相关源码改编随本项目按同一许可提供。 [Gadgetbridge 许可](https://codeberg.org/Freeyourgadget/Gadgetbridge/src/commit/87c7c32a6a4aa63b61d88aa817d1063eef656ea7/LICENSE)
